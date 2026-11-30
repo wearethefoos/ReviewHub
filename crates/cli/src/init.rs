@@ -357,6 +357,8 @@ mod tests {
             "REVIEWHUB_PLAN_DIR: ${{ runner.temp }}/reviewhub-review/batches",
             "--agents '${{ steps.prompt.outputs.agents }}'",
             "rm -rf .claude/agents",
+            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'",
+            "it probably ended its turn before they returned",
         ] {
             assert!(security.contains(guard), "{guard}");
         }
