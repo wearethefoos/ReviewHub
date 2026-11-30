@@ -373,7 +373,7 @@ fn fake_claude(dir: &Path, report: &Path) -> String {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let script = format!(
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho \"$@\" > '{log}'\npwd > '{log}.cwd'\nfind . | sort > '{log}.files'\ncat src/app.ts > '{log}.app' 2>/dev/null\ngit rev-parse --git-dir > '{log}.git' 2>&1\necho \"$REVIEWHUB_PLAN_DIR\" > '{log}.plan-dir'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --add-dir ] && dir=\"$2\"; shift; done\ncp '{report}' \"$dir/reviewhub-security.json\"\n",
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho \"$@\" > '{log}'\npwd > '{log}.cwd'\nfind . | sort > '{log}.files'\ncat src/app.ts > '{log}.app' 2>/dev/null\ngit rev-parse --git-dir > '{log}.git' 2>&1\necho \"$REVIEWHUB_PLAN_DIR\" > '{log}.plan-dir'\necho \"$CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\" > '{log}.background'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --add-dir ] && dir=\"$2\"; shift; done\nif [ -f '{report}' ]; then cp '{report}' \"$dir/reviewhub-security.json\"; fi\n",
         log = dir.join("claude-args").display(),
         report = report.display()
     );
@@ -554,6 +554,8 @@ fn security_review_runs_claude_unless_done_or_ci_has_it() {
     assert!(args.contains("--setting-sources  --strict-mcp-config"), "no settings sources at all: {args}");
     // The reviewer runs no git: it reads the head commit's files, exported without symlinks, then removed.
     assert!(!args.contains("Bash(git"), "{args}");
+    // Batch reviewers run in the foreground, so none is still running when the reviewer's turn ends.
+    assert_eq!(std::fs::read_to_string(dir.join("claude-args.background")).unwrap().trim(), "1");
     let cwd = std::fs::read_to_string(dir.join("claude-args.cwd")).unwrap();
     assert!(cwd.trim().ends_with("/head"), "{cwd}");
     assert!(!Path::new(cwd.trim()).exists(), "the export is removed afterwards");
@@ -583,6 +585,17 @@ fn security_review_runs_claude_unless_done_or_ci_has_it() {
         .env("PATH", &path)
         .env("GITHUB_TOKEN", "t"));
     assert!(!output.status.success() && stderr(&output).contains("the report is not valid"), "{}", stderr(&output));
+
+    // A reviewer that ends without a report, such as one that left its batch reviewers running, gets a hint.
+    std::fs::remove_file(&report).unwrap();
+    let output = run(github
+        .reviewhub(&["security-review", "o/r#7", "--force"])
+        .current_dir(&repo)
+        .env("PATH", &path)
+        .env("GITHUB_TOKEN", "t"));
+    let err = stderr(&output);
+    assert!(!output.status.success() && err.contains("the reviewer didn't write"), "{err}");
+    assert!(err.contains("ended its turn before they returned"), "{err}");
 
     // Claude Code that can't start is an error, and doesn't leave the commit locked as "already running".
     let no_claude = dir.join("no-claude");

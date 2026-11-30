@@ -399,6 +399,9 @@ pub fn security_review(reference: &str, wait_for: Option<&str>, force: bool) -> 
         // commands: git (which Claude Code runs itself) only uses a bare repository when told to.
         // The one directory `security-plan` may create, so batch reviewers can't block a report's path.
         .env("REVIEWHUB_PLAN_DIR", report.with_file_name("batches"))
+        // Agent calls block until the subagent returns: Claude Code exits when the reviewer's turn ends, and a batch
+        // reviewer still running in the background then would leave no report.
+        .env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1")
         // No repository at all for git there: GIT_DIR names one that doesn't exist (safe.bareRepository below needs
         // git 2.38, and some file systems turn a look-alike name into a real .git).
         .env("GIT_DIR", work.join("no-repository"))
@@ -432,8 +435,13 @@ pub fn security_review(reference: &str, wait_for: Option<&str>, force: bool) -> 
         bail!("Claude Code exited with {status}");
     }
 
-    let text =
-        fs::read_to_string(&report).with_context(|| format!("the reviewer didn't write {}", report.display()))?;
+    let text = fs::read_to_string(&report).with_context(|| {
+        format!(
+            "the reviewer didn't write {}; if it launched batch reviewers, it probably ended its turn before they \
+             returned",
+            report.display()
+        )
+    })?;
     let json: Value = serde_json::from_str(&text).context("the report is not valid JSON")?;
     let report = reports::validate(Kind::Security, &json).map_err(|e| anyhow!("the report is not valid:\n{e}"))?;
     let url = gh.publish(Kind::Security, &report, &owner, &name, number)?;
